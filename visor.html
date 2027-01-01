@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>Visor estilo Claude - Cuarentena</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #0d0f14;
+      color: #e6e9ef;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 16px;
+      background: #151821;
+      border-bottom: 1px solid #262b38;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .title { font-weight: 600; font-size: 14px; color: #7aa2f7; }
+    .controls { display: flex; gap: 8px; align-items: center; }
+    button, label.btn {
+      background: #232836;
+      color: #e6e9ef;
+      border: 1px solid #333a4d;
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    button:hover, label.btn:hover { background: #2e3447; }
+    label.btn.primary { background: #3b5bdb; border-color: #4c6ef5; }
+    input[type="file"] { display: none; }
+    main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      overflow: hidden;
+    }
+    #dropzone {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      color: #8b93a7;
+      border: 2px dashed #2b3142;
+      margin: 16px;
+      border-radius: 12px;
+      text-align: center;
+      padding: 20px;
+    }
+    #dropzone.dragover { border-color: #4c6ef5; background: rgba(76,110,245,0.08); color: #fff; }
+    iframe {
+      flex: 1;
+      width: 100%;
+      border: none;
+      background: #000;
+      display: none;
+    }
+    #console {
+      height: 110px;
+      background: #101218;
+      border-top: 1px solid #262b38;
+      padding: 8px 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      overflow-y: auto;
+      color: #9aa5ce;
+    }
+    .log-err { color: #ff6b6b; }
+    .log-ok { color: #69db7c; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="title">▶ Ejecutor estilo Claude</div>
+    <div class="controls">
+      <label class="btn primary">
+        Cargar index.html
+        <input type="file" id="fileInput" accept=".html,.htm">
+      </label>
+      <button id="reloadBtn" disabled>Recargar</button>
+      <button id="clearLogBtn">Limpiar consola</button>
+    </div>
+  </header>
+
+  <main>
+    <div id="dropzone">
+      <strong>Arrastra aquí tu <code>index.html</code></strong>
+      <span>o usa el botón "Cargar index.html" de arriba</span>
+    </div>
+    <iframe id="preview" sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups"></iframe>
+  </main>
+
+  <div id="console">
+    <div>[Listo] Esperando archivo HTML...</div>
+  </div>
+
+  <script>
+    const fileInput = document.getElementById('fileInput');
+    const dropzone = document.getElementById('dropzone');
+    const preview = document.getElementById('preview');
+    const reloadBtn = document.getElementById('reloadBtn');
+    const clearLogBtn = document.getElementById('clearLogBtn');
+    const consoleBox = document.getElementById('console');
+
+    let lastHtml = '';
+    let lastName = '';
+
+    function log(msg, type = '') {
+      const div = document.createElement('div');
+      if (type) div.className = type;
+      div.textContent = msg;
+      consoleBox.appendChild(div);
+      consoleBox.scrollTop = consoleBox.scrollHeight;
+    }
+
+    window.addEventListener('message', (e) => {
+      if (e.data && e.data.type === 'sandbox-error') {
+        log('❌ ' + e.data.message, 'log-err');
+      }
+    });
+
+    function runHtml(html, name) {
+      lastHtml = html;
+      lastName = name;
+      reloadBtn.disabled = false;
+      dropzone.style.display = 'none';
+      preview.style.display = 'block';
+
+      const guard = `<script>
+        window.addEventListener('error', function(e) {
+          parent.postMessage({ type: 'sandbox-error', message: (e.message || 'Error') + ' (línea ' + (e.lineno || '?') + ')' }, '*');
+        });
+        window.addEventListener('unhandledrejection', function(e) {
+          parent.postMessage({ type: 'sandbox-error', message: 'Promise: ' + (e.reason && e.reason.message ? e.reason.message : e.reason) }, '*');
+        });
+      <\/script>`;
+
+      const injected = html.includes('<head>')
+        ? html.replace('<head>', '<head>' + guard)
+        : guard + html;
+
+      preview.srcdoc = injected;
+      log('✅ Ejecutando: ' + name, 'log-ok');
+    }
+
+    function handleFile(file) {
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => runHtml(e.target.result, file.name);
+      reader.readAsText(file, 'utf-8');
+    }
+
+    fileInput.addEventListener('change', (e) => handleFile(e.target.files[0]));
+    reloadBtn.addEventListener('click', () => {
+      if (lastHtml) runHtml(lastHtml, lastName);
+    });
+    clearLogBtn.addEventListener('click', () => {
+      consoleBox.innerHTML = '';
+    });
+
+    dropzone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropzone.classList.add('dragover');
+    });
+    dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+    dropzone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropzone.classList.remove('dragover');
+      handleFile(e.dataTransfer.files[0]);
+    });
+  </script>
+</body>
+</html>
